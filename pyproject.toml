@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hf-gguf"
+version = "1.0.0"
+description = "Find GGUF files that fit your RAM, compare KV cache sizes and print a pinned llama.cpp command."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = [
+  "which-gguf @ https://github.com/paul-cch/which-gguf/releases/download/v1.4.0/which_gguf-1.4.0-py3-none-any.whl#sha256=80b25c90fa3f2734d7526a8b5055e943525b1a1f0450b31a165af88c30cf77c0",
+  "psutil>=5.9,<8",
+  "huggingface-hub>=1,<3",
+]
+
+[project.scripts]
+hf-gguf = "hf_gguf:main"
+
+[project.urls]
+Space = "https://huggingface.co/spaces/paulccg/which-gguf"
+Dataset = "https://huggingface.co/datasets/paulccg/which-gguf"
+Source = "https://github.com/paul-cch/hf-gguf"
+Engine = "https://github.com/paul-cch/which-gguf"
+
+[tool.setuptools]
+py-modules = ["hf_gguf"]
