@@ -46,6 +46,18 @@ This checks for all parts of an indexed build in the [Hugging Face cache](https:
 
 Downloaded to a custom directory? Use the [local file inspector](https://paulccg-which-gguf.static.hf.space/inspect.html) to read the GGUF header directly in your browser.
 
+## Check multi-token prediction
+
+```sh
+hf gguf ggml-org/Qwen3.5-0.8B-GGUF:Q8_0 --mtp -m 8
+hf gguf ggml-org/gemma-4-E2B-it-GGUF:Q4_0 --mtp --all -m 8
+hf gguf --cached --mtp --draft-max 4
+```
+
+The first build carries its own prediction block. The second can use three different draft files. At 32K with F16 KV and at most two draft tokens, the Gemma Q4_0 assistant adds 41.7 MiB of CPU buffers. Use `--draft-file` with an exact path or SHA-256 to select a specific assistant.
+
+The command uses llama-server with one slot. Both model and draft must be present in the pinned snapshot for a cached pair to appear. The check covers text-only CPU plans. [Inspect other files](https://paul-cch.github.io/which-gguf/mtp/) or [test whether drafting helps on your CPU](https://github.com/paul-cch/which-gguf/blob/main/tools/mtp/benchmark.md).
+
 ## More examples
 
 ```sh
@@ -68,15 +80,15 @@ hf extensions remove gguf
 
 ## How to read the results
 
-1. **RAM** adds weight, context and compute allocations for one CPU process. Vision plans include the image encoder and any change in microbatch size. Token budgets include the prompt, reply and images. The commands use two CPU threads, weight repacking and no GPU offload, as in the measurements. The repacked buffers depend on CPU features and the llama.cpp build. Actual peak usage can differ.
+1. **RAM** adds weight, context and compute allocations for one CPU process. Vision plans include the image encoder and any change in microbatch size. Token budgets include the prompt, reply and images. The text and vision commands use two CPU threads and repack the weights. MTP uses four threads with repacking off, so compare its totals with the MTP baseline. All three use CPU only. The repacked buffers depend on CPU features and the llama.cpp build. Actual peak usage can differ.
 2. **Spare** subtracts that total and the reserve from your memory budget. Less than 0.5 GiB spare is a tight fit. The detected budget uses physical memory rounded down to a quarter GiB, capped by a visible Linux cgroup memory limit when available. It cannot see all VM limits or predict other apps’ usage.
 3. **Search** uses a [fixed snapshot](https://huggingface.co/datasets/paulccg/which-gguf) of 2,185 builds from 157 repositories. Name searches return fitting options. An exact indexed repository also shows a result when it exceeds your budget. The default picks one file per model, preferring familiar four-bit formats. The order follows the index snapshot. It does not rank model quality.
 4. **Automation** can use `--json` for an array or `--command` for a POSIX shell command. Exit code 0 means at least one plan fits, 1 means no matching fit, and 2 means invalid input or an index error. No command is offered for an over-budget plan.
 
 ## Data and privacy
 
-The [planner](https://github.com/paul-cch/which-gguf/blob/v1.4.0/which_gguf.py) verifies the SHA-256 digest of each index. Queries and machine details stay on your machine. The optional links put the selected plan in the URL fragment. Anyone receiving that link can see the model and memory settings.
+The [planner](https://github.com/paul-cch/which-gguf/blob/v1.5.0/which_gguf.py) verifies the SHA-256 digest of each index. Queries and machine details stay on your machine. The optional links put the selected plan in the URL fragment. Anyone receiving that link can see the model and memory settings.
 
-`--offline` disables the planner’s index downloads. Load the text and optional vision indexes once before using it. The parent `hf` CLI can make its own extension update checks. For an isolated installation, use Python 3.10+ and `python3 -m pip install .` inside a virtual environment. Run `hf-gguf --offline` directly to avoid the parent CLI. Run the tests with `python3 -m unittest discover -s tests`.
+`--offline` disables the planner’s index downloads. Load the text index and any vision or MTP indexes you need once before using it. The parent `hf` CLI can make its own extension update checks. For an isolated installation, use Python 3.10+ and `python3 -m pip install .` inside a virtual environment. Run `hf-gguf --offline` directly to avoid the parent CLI. Run the tests with `python3 -m unittest discover -s tests`.
 
 Community extension from [Which GGUF?](https://github.com/paul-cch/which-gguf) · [MIT](LICENSE)

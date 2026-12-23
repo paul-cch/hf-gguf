@@ -120,7 +120,8 @@ def arguments(argv):
         action="store_true",
         help="print only the first fitting POSIX shell command, without running it",
     )
-    parser.add_argument("--version", action="version", version="hf gguf 1.0.1")
+    plans.mtp_options(parser)
+    parser.add_argument("--version", action="version", version="hf gguf 1.1.0")
     args = parser.parse_args(argv)
     args.detected = args.memory is None
     if args.detected:
@@ -149,6 +150,7 @@ def arguments(argv):
         )
     args.device = "cpu"
     args.vision = bool(args.vision or args.projector or args.image_max_tokens)
+    plans.mtp_settings(parser, args)
     args.pinned = True
     args.offline |= os.getenv("HF_HUB_OFFLINE", "").upper() in {
         "1",
@@ -177,6 +179,15 @@ def local_command(row):
     parts = [cached_file(row, part) for part in row["files"]]
     if not all(parts):
         return None
+    if row.get("mtp"):
+        draft = row["draft"]
+        extra = cached_file(draft, draft) if draft else None
+        if draft and not extra:
+            return None
+        opts = plans.mtp_args(row, parts[0], extra) + ["--offline"]
+        if any(any(ord(c) < 32 or ord(c) == 127 for c in arg) for arg in opts):
+            raise ValueError("A local path contains control characters.")
+        return shlex.join(opts)
     cmd = ["llama-cli", "-m", parts[0], "--offline"]
     if "projector" in row:
         p = row["projector"]
@@ -233,7 +244,13 @@ def find(index, args):
     args.check = any(
         args.model.casefold() == s["repo"].casefold() for s in index["sources"]
     )
-    search = plans.vision_candidates if args.vision else plans.candidates
+    search = (
+        plans.mtp_candidates
+        if args.mtp
+        else plans.vision_candidates
+        if args.vision
+        else plans.candidates
+    )
     options = {}
     for row, rank in search(index, args):
         if args.cached:
@@ -241,7 +258,7 @@ def find(index, args):
             if not command:
                 continue
             row["command"] = None if row["status"] == "over" else command
-        elif row["command"]:
+        elif row["command"] and not args.mtp:
             # Force the CPU settings used by the memory planner.
             # The vision command already fixes both thread counts and --fit.
             option = "--repack"
@@ -250,11 +267,7 @@ def find(index, args):
             row["command"] = row["command"].replace(
                 "llama-cli -m", f"llama-cli {option} -m", 1
             )
-        key = (
-            (row["repo"], row["quant"], row.get("projector", {}).get("sha256"))
-            if args.all
-            else row["model"]
-        )
+        key = plans.variant_key(row) if args.all else row["model"]
         score = (max(0, -row["spare_bytes"]), rank)
         if key not in options or score < options[key][0]:
             options[key] = (score, row)
@@ -280,7 +293,11 @@ def show(rows, args, index):
         )
         print(f"Which GGUF? / {index['snapshot']} / planned buffers in GiB")
         if not rows:
-            if args.cached:
+            if args.mtp and not args.cached:
+                print(
+                    f"No matching CPU MTP plan. Check the build, draft and context at {plans.APP}mtp/index.html"
+                )
+            elif args.cached:
                 print(
                     "No matching cached plan. Only complete snapshots at the indexed revisions and sizes count."
                 )
@@ -297,6 +314,8 @@ def show(rows, args, index):
             print(
                 f"{r['file_bytes'] / GIB:6.2f} {r['total_bytes'] / GIB:6.2f} {r['spare_bytes'] / GIB:7.2f}  {r['quant']:<14}  {r['repo']}"
             )
+            if args.mtp:
+                print("                        " + plans.describe_mtp(r))
             if args.vision:
                 print(
                     f"                         + {r['projector']['path']} ({r['vision_delta_bytes'] / 2**20:.1f} MiB extra)"

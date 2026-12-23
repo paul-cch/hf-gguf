@@ -65,6 +65,44 @@ VISION = {
 }
 
 
+DRAFT = {
+    "path": "mtp-Q4_0.gguf",
+    "sha256": "d" * 64,
+    "bytes": 7,
+    "aliases": "",
+    "status": "planned",
+}
+MTP = {
+    "catalog_sha256": cli.plans.INDEX_SHA,
+    "snapshot": INDEX["snapshot"],
+    "llama_cpp": INDEX["llama_cpp"],
+    "contexts": [2048, 8192],
+    "caches": ["f16", "q8_0"],
+    "limits": [0, 2],
+    "sources": [
+        {
+            "repo": "demo/Example-GGUF",
+            "revision": REV,
+            "drafts": [DRAFT],
+            "builds": [
+                {
+                    "files": PARTS,
+                    "model": 4 * GIB - GIB // 4,
+                    "cli_repack": GIB // 4,
+                    "quant": "Q4_K_M",
+                    "limit": 8192,
+                    "route": "separate",
+                    "plans": [{"path": DRAFT["path"], "weights": GIB, "profile": 0}],
+                }
+            ],
+        }
+    ],
+    "profiles": [
+        [[GIB, GIB // 2, 0, 0, 0], [GIB, GIB // 2, GIB // 4, GIB // 3, 2]] * 4
+    ],
+}
+
+
 class Plans(unittest.TestCase):
     def invoke(self, *args):
         buf = io.StringIO()
@@ -72,13 +110,49 @@ class Plans(unittest.TestCase):
             patch.object(
                 cli.plans,
                 "load_index",
-                side_effect=lambda offline, vision=False: VISION if vision else INDEX,
+                side_effect=lambda offline, vision=False, mtp=False: (
+                    MTP if mtp else VISION if vision else INDEX
+                ),
             ),
             redirect_stdout(buf),
             redirect_stderr(io.StringIO()),
         ):
             code = cli.main(args)
         return code, buf.getvalue()
+
+    def test_separate_mtp_and_local_cache(self):
+        args = ["demo/Example-GGUF:Q4_K_M", "--mtp", "-m", "16", "--command"]
+        code, raw = self.invoke(*args[:-1], "--json")
+        (row,) = json.loads(raw)
+        self.assertEqual((code, row["model_bytes"]), (0, 5 * GIB - GIB // 4))
+        code, raw = self.invoke(*args)
+        self.assertEqual(code, 0)
+        self.assertIn("llama-server -m", raw)
+        self.assertIn("--spec-draft-n-max 2", raw)
+        self.assertIn("--no-repack", raw)
+        self.assertNotIn(" --repack", raw)
+        self.assertIn(" -md ", raw)
+        with tempfile.TemporaryDirectory(prefix="hf cache '") as folder:
+            root = Path(folder)
+
+            def lookup(repo, filename, revision):
+                self.assertEqual((repo, revision), ("demo/Example-GGUF", REV))
+                return str(root / filename)
+
+            with patch.object(cli, "try_to_load_from_cache", side_effect=lookup):
+                for part in PARTS:
+                    (root / part["path"]).write_bytes(b"x" * part["bytes"])
+                self.assertEqual(self.invoke(*args, "--cached"), (1, ""))
+                (root / DRAFT["path"]).write_bytes(b"x" * DRAFT["bytes"])
+                code, raw = self.invoke(*args, "--cached")
+                self.assertEqual(code, 0)
+                command = shlex.split(raw)
+                self.assertEqual(command[0], "llama-server")
+                self.assertEqual(
+                    command[command.index("-md") + 1], str(root / DRAFT["path"])
+                )
+                self.assertIn("--offline", command)
+                self.assertNotIn("download", command)
 
     def test_budget_and_context(self):
         args = ["demo/Example-GGUF:Q4_K_M", "-m", "9", "--json"]
