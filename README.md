@@ -50,11 +50,13 @@ Downloaded to a custom directory? Use the [local file inspector](https://paulccg
 
 ```sh
 hf gguf ggml-org/Qwen3.5-0.8B-GGUF:Q8_0 --mtp -m 8
-hf gguf ggml-org/gemma-4-E2B-it-GGUF:Q4_0 --mtp --all -m 8
+hf gguf ggml-org/gemma-4-E2B-it-GGUF:Q4_0 --mtp -c 32K --all -m 8
 hf gguf --cached --mtp --draft-max 4
 ```
 
-The first build carries its own prediction block. The second can use three different draft files. At 32K with F16 KV and at most two draft tokens, the Gemma Q4_0 assistant adds 41.7 MiB of CPU buffers. Use `--draft-file` with an exact path or SHA-256 to select a specific assistant.
+The first build carries its own prediction block. The second can use three different draft files. At 32K with F16 KV and at most two draft tokens, the Gemma Q4_0 assistant adds 41.6 MiB of CPU buffers. Use `--draft-file` with an exact path or SHA-256 to select a specific assistant.
+
+**Gemma 4 correction in 1.1.1.** If you used version 1.1.0, run `hf extensions update gguf` and repeat the MTP lookup online once. The [updated table](https://github.com/paul-cch/which-gguf/tree/v1.5.1/tools/mtp#gemma-4-memory-correction) uses llama-server’s default sliding window. At 128K, the Gemma Q4_0 pair above needs 3.48 GiB of CPU buffers. The old table showed 5.00 GiB.
 
 The command uses llama-server with one slot. Both model and draft must be present in the pinned snapshot for a cached pair to appear. The check covers text-only CPU plans. [Inspect other files](https://paul-cch.github.io/which-gguf/mtp/) or [test whether drafting helps on your CPU](https://github.com/paul-cch/which-gguf/blob/main/tools/mtp/benchmark.md).
 
@@ -87,7 +89,7 @@ hf extensions remove gguf
 
 ## Data and privacy
 
-The [planner](https://github.com/paul-cch/which-gguf/blob/v1.5.0/which_gguf.py) verifies the SHA-256 digest of each index. Queries and machine details stay on your machine. The optional links put the selected plan in the URL fragment. Anyone receiving that link can see the model and memory settings.
+The [planner](https://github.com/paul-cch/which-gguf/blob/v1.5.1/which_gguf.py) verifies the SHA-256 digest of each index. Queries and machine details stay on your machine. The optional links put the selected plan in the URL fragment. Anyone receiving that link can see the model and memory settings.
 
 `--offline` disables the planner’s index downloads. Load the text index and any vision or MTP indexes you need once before using it. The parent `hf` CLI can make its own extension update checks. For an isolated installation, use Python 3.10+ and `python3 -m pip install .` inside a virtual environment. Run `hf-gguf --offline` directly to avoid the parent CLI. Run the tests with `python3 -m unittest discover -s tests`.
 

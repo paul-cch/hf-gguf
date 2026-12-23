@@ -121,7 +121,7 @@ def arguments(argv):
         help="print only the first fitting POSIX shell command, without running it",
     )
     plans.mtp_options(parser)
-    parser.add_argument("--version", action="version", version="hf gguf 1.1.0")
+    parser.add_argument("--version", action="version", version="hf gguf 1.1.1")
     args = parser.parse_args(argv)
     args.detected = args.memory is None
     if args.detected:
