@@ -120,7 +120,7 @@ def arguments(argv):
         action="store_true",
         help="print only the first fitting POSIX shell command, without running it",
     )
-    parser.add_argument("--version", action="version", version="hf gguf 1.0.0")
+    parser.add_argument("--version", action="version", version="hf gguf 1.0.1")
     args = parser.parse_args(argv)
     args.detected = args.memory is None
     if args.detected:
@@ -200,7 +200,11 @@ def local_command(row):
     else:
         cmd.append("--no-mmproj")
     cmd += [
-        "--no-repack",
+        "--repack",
+        "-t",
+        "2",
+        "-tb",
+        "2",
         "--fit",
         "off",
         "-ngl",
@@ -239,7 +243,10 @@ def find(index, args):
             row["command"] = None if row["status"] == "over" else command
         elif row["command"]:
             # Force the CPU settings used by the memory planner.
-            option = "--no-repack" + ("" if args.vision else " --fit off --no-mmproj")
+            # The vision command already fixes both thread counts and --fit.
+            option = "--repack"
+            if not args.vision:
+                option += " -t 2 -tb 2 --fit off --no-mmproj"
             row["command"] = row["command"].replace(
                 "llama-cli -m", f"llama-cli {option} -m", 1
             )
@@ -298,7 +305,9 @@ def show(rows, args, index):
         limit = best["longest_fit_tokens"]
         window = f"{limit // 1024}K" if limit else "none"
         status = {"fits": "Fits", "tight": "Tight fit", "over": "Over budget"}
-        print(f"\n{status[best['status']]} · Largest tested context that fits: {window}")
+        print(
+            f"\n{status[best['status']]} · Largest tested context that fits: {window}"
+        )
         print(
             "  ".join(
                 f"{kv} {size / GIB:.2f} GiB"

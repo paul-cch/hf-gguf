@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hf-gguf"
-version = "1.0.0"
+version = "1.0.1"
 description = "Find GGUF files that fit your RAM, compare KV cache sizes and print a pinned llama.cpp command."
 readme = "README.md"
 requires-python = ">=3.10"

@@ -98,6 +98,19 @@ class Plans(unittest.TestCase):
             self.assertIn(f["path"], row["command"])
         self.assertIn("--no-mmproj", row["command"])
 
+    def assert_planner_flags(self, command):
+        self.assertIn("--repack", command)
+        self.assertNotIn("--no-repack", command)
+        for flag, value in (("-t", "2"), ("-tb", "2"), ("--fit", "off"), ("-ngl", "0")):
+            self.assertEqual(command.count(flag), 1)
+            self.assertEqual(command[command.index(flag) + 1], value)
+
+    def test_planner_settings_in_printed_commands(self):
+        for mode in ([], ["--vision"]):
+            code, raw = self.invoke("demo/Example-GGUF", "--command", "-m", "16", *mode)
+            self.assertEqual(code, 0)
+            self.assert_planner_flags(shlex.split(raw))
+
     def test_missing_part_in_cache_and_space_in_path(self):
         with tempfile.TemporaryDirectory(prefix="hf cache '") as folder:
             root = Path(folder)
@@ -121,6 +134,7 @@ class Plans(unittest.TestCase):
                 command = shlex.split(raw)
                 self.assertEqual(command[0], "llama-cli")
                 self.assertIn("--offline", command)
+                self.assert_planner_flags(command)
                 self.assertEqual(
                     command[command.index("--mmproj") + 1], str(root / "image.gguf")
                 )

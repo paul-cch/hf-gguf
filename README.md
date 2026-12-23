@@ -68,7 +68,7 @@ hf extensions remove gguf
 
 ## How to read the results
 
-1. **RAM** adds weight, context and compute allocations for one CPU process. Vision plans include the image encoder and any change in microbatch size. Token budgets include the prompt, reply and images. Actual peak usage can differ. The commands disable GPU offload and weight repacking.
+1. **RAM** adds weight, context and compute allocations for one CPU process. Vision plans include the image encoder and any change in microbatch size. Token budgets include the prompt, reply and images. The commands use two CPU threads, weight repacking and no GPU offload, as in the measurements. The repacked buffers depend on CPU features and the llama.cpp build. Actual peak usage can differ.
 2. **Spare** subtracts that total and the reserve from your memory budget. Less than 0.5 GiB spare is a tight fit. The detected budget uses physical memory rounded down to a quarter GiB, capped by a visible Linux cgroup memory limit when available. It cannot see all VM limits or predict other apps’ usage.
 3. **Search** uses a [fixed snapshot](https://huggingface.co/datasets/paulccg/which-gguf) of 2,185 builds from 157 repositories. Name searches return fitting options. An exact indexed repository also shows a result when it exceeds your budget. The default picks one file per model, preferring familiar four-bit formats. The order follows the index snapshot. It does not rank model quality.
 4. **Automation** can use `--json` for an array or `--command` for a POSIX shell command. Exit code 0 means at least one plan fits, 1 means no matching fit, and 2 means invalid input or an index error. No command is offered for an over-budget plan.
