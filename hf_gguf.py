@@ -42,6 +42,7 @@ def arguments(argv):
         description=__doc__,
         allow_abbrev=False,
         epilog="Try hf gguf Qwen3.5-4B -m 16 or hf gguf unsloth/Qwen3.5-4B-GGUF:Q4_K_M -c 128K. "
+        "Use hf gguf moe --help to split a model across a discrete GPU and system RAM. "
         "Use hf gguf context --help to find the longest context for a file. "
         "Use hf gguf diff --help to compare tensor formats and shared files. "
         "Use hf gguf scan --help to check local copies across model folders.",
@@ -137,7 +138,7 @@ def arguments(argv):
         help="print only the first fitting POSIX shell command, without running it",
     )
     plans.mtp_options(parser)
-    parser.add_argument("--version", action="version", version="hf gguf 1.5.0")
+    parser.add_argument("--version", action="version", version="hf gguf 1.6.0")
     args = parser.parse_args(argv)
     if args.keep_free is not None:
         if not math.isfinite(args.keep_free * GIB) or args.keep_free < 0:
@@ -525,6 +526,10 @@ def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
     try:
+        if argv and argv[0] == "moe":
+            from which_gguf_moe import main as moe
+
+            return moe(argv[1:], prog="hf gguf moe")
         if argv and argv[0] == "context":
             from which_gguf_context import main as context
 

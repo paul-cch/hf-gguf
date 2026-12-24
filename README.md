@@ -15,6 +15,19 @@ hf gguf --disk
 
 The first memory query downloads a small index from Hugging Face. **No model weights are downloaded.** The extension reads the amount of installed RAM locally and reserves up to 3 GiB by default. Choose a different machine with `--memory` or leave more room for other apps with `--reserve`.
 
+## Can I split a model between GPU and RAM?
+
+Give `hf gguf moe` the VRAM available on one discrete GPU and the system RAM available after reserves. Both are in GiB. You can search all 614 mixture-of-experts builds or name a file. The first call downloads a separate checksummed index from GitHub.
+
+```sh
+hf gguf moe --vram 7 --ram 20 -c 32k
+hf gguf moe unsloth/Inkling-2-Mini-GGUF:UD-IQ4_XS --vram 7 --ram 20 -c 32k --json
+```
+
+With F16 keys and values the Inkling file fits both budgets on paper with a 4 GiB expert cache. A 5 GiB request goes 5.23 MiB over the VRAM budget. The routed weights stay in system RAM. Set `--cache 5120` to check that specific request in MiB. By default the command picks the largest tested request that fits without a cache warning.
+
+The estimates use llama.cpp b13638 with software Vulkan. Check your own GPU before downloading weights. [Compare the plans](https://paul-cch.github.io/which-gguf/moe/) or [read the method](https://github.com/paul-cch/which-gguf/tree/v1.7.0/tools/moe).
+
 ## How many tokens can I fit in RAM?
 
 ```sh
@@ -180,6 +193,6 @@ hf extensions remove gguf
 
 The [planner](https://github.com/paul-cch/which-gguf/blob/v1.6.0/which_gguf.py) verifies the SHA-256 digest of each index. Queries and machine details stay on your machine. The optional links put the selected plan in the URL fragment. Anyone receiving that link can see the model and memory settings.
 
-`--offline` disables index downloads. Cache the text, vision, MTP, context length or comparison index you need by running the relevant command online once. The parent `hf` CLI can make its own extension update checks. For an isolated installation, use Python 3.10+ and `python3 -m pip install .` inside a virtual environment. Run `hf-gguf --offline`, `hf-gguf context --offline` or `hf-gguf diff --offline` directly to avoid the parent CLI. Run the tests with `python3 -m unittest discover -s tests`.
+`--offline` disables index downloads. Cache the text, vision, MTP, context length, expert cache or comparison index you need by running the relevant command online once. The parent `hf` CLI can make its own extension update checks. For an isolated installation, use Python 3.10+ and `python3 -m pip install .` inside a virtual environment. Run `hf-gguf --offline`, `hf-gguf context --offline`, `hf-gguf moe --offline` or `hf-gguf diff --offline` directly to avoid the parent CLI. Run the tests with `python3 -m unittest discover -s tests`.
 
 Community extension from [Which GGUF?](https://github.com/paul-cch/which-gguf) · [MIT](LICENSE)
