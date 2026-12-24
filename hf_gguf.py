@@ -42,7 +42,8 @@ def arguments(argv):
         description=__doc__,
         allow_abbrev=False,
         epilog="Try hf gguf Qwen3.5-4B -m 16 or hf gguf unsloth/Qwen3.5-4B-GGUF:Q4_K_M -c 128K. "
-        "Use hf gguf diff --help to compare tensor formats and shared files.",
+        "Use hf gguf diff --help to compare tensor formats and shared files. "
+        "Use hf gguf scan --help to check local copies across model folders.",
     )
     parser.add_argument(
         "model",
@@ -135,7 +136,7 @@ def arguments(argv):
         help="print only the first fitting POSIX shell command, without running it",
     )
     plans.mtp_options(parser)
-    parser.add_argument("--version", action="version", version="hf gguf 1.3.0")
+    parser.add_argument("--version", action="version", version="hf gguf 1.4.0")
     args = parser.parse_args(argv)
     if args.keep_free is not None:
         if not math.isfinite(args.keep_free * GIB) or args.keep_free < 0:
@@ -517,6 +518,10 @@ def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
     try:
+        if argv and argv[0] == "scan":
+            from hf_gguf_scan import run
+
+            return run(argv[1:], hub=HF_HUB_CACHE)
         if argv and argv[0] == "diff":
             from hf_gguf_diff import run
 

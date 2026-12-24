@@ -1,12 +1,12 @@
 # hf gguf
 
-**Compare two GGUFs and check RAM and disk space before downloading.** This extension for the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli-extensions) shows which tensors change, counts files you already have and prints a command to run a model in llama.cpp.
+**Check RAM and disk space before downloading a GGUF.** This extension for the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli-extensions) can also [find duplicate files](#do-i-have-the-same-gguf-twice), [compare tensor formats](#what-changed-between-these-two-ggufs) and print a command to run the model in llama.cpp.
 
 [Try it in your browser](https://huggingface.co/spaces/paulccg/which-gguf) · [See the measurements](https://huggingface.co/datasets/paulccg/which-gguf) · [Which GGUF? source](https://github.com/paul-cch/which-gguf)
 
 ## Install
 
-With a recent `hf` on your PATH, review the [planner](hf_gguf.py) and [comparison code](hf_gguf_diff.py) and install the extension from GitHub.
+With a recent `hf` on your PATH, review the [planner](hf_gguf.py), [comparison code](hf_gguf_diff.py) and [local file scan](hf_gguf_scan.py), then install the extension from GitHub.
 
 ```sh
 hf extensions install paul-cch/hf-gguf
@@ -14,6 +14,41 @@ hf gguf --disk
 ```
 
 The first memory query downloads a small index from Hugging Face. **No model weights are downloaded.** The extension reads the amount of installed RAM locally and reserves up to 3 GiB by default. Choose a different machine with `--memory` or leave more room for other apps with `--reserve`.
+
+## Do I have the same GGUF twice?
+
+Start with a quick scan. It lists the largest files, counts links to the same file once and tells you how many bytes a full comparison would read. The scan runs locally. It never writes to the model folders, deletes files or sends paths anywhere.
+
+```sh
+hf gguf scan
+hf gguf scan --hub --ollama
+hf gguf scan --hub --ollama --verify
+```
+
+The first command checks the [Hugging Face model cache](https://huggingface.co/docs/huggingface_hub/guides/manage-cache). The second adds [Ollama](https://docs.ollama.com/faq#where-are-models-stored). The third reads files with matching sizes and compares SHA-256 digests. It can take several minutes on a large drive. Leave out `--ollama` if you only use the Hub.
+
+**Using LM Studio or a separate folder?** Pass the actual model directory. With explicit directories, add `--hub` to include Hugging Face. Use the same command with `--json` to see every file and alias. The report contains local paths and model names, so keep it private.
+
+```sh
+hf gguf scan --hub "/path/to/your/models" --verify
+```
+
+**No installation needed for the scan.** Download [hf_gguf_scan.py](https://github.com/paul-cch/hf-gguf/releases/download/v1.4.0/hf_gguf_scan.py) and review it. Run `python3 -IB hf_gguf_scan.py --hub --ollama` with Python 3.10 or later. This single file uses only the standard library. The other commands require the extension.
+
+### Reading the numbers
+
+1. **Paths** include multiple snapshot revisions and renamed hard links. All paths to the same file on the same filesystem count once toward the total. For instance, four snapshot entries and one hard link can refer to a single file.
+2. **Logical size** is the sum of those distinct files’ lengths. **Allocated blocks** use the filesystem’s block count when available. Sparse files can occupy far less space than their length. Reflinks, compression and shared storage can also change the space you would recover.
+3. **Verified copies** have the same length and the same SHA-256 digest. If three distinct files match, the report counts two extra copies. It compares all their bytes, even when the file names differ. A single split shard can match across two different models. [Check which parts each model needs](https://paul-cch.github.io/which-gguf/identify/#reuse) before changing anything.
+4. **Partial results** list inaccessible paths, broken links, files that changed during a read and skipped comparisons. A scan exits with 0 for a complete result, 1 for a partial result and 2 for invalid arguments. A successful scan can include duplicates.
+
+### What gets read
+
+The scan looks for `.gguf` files and Ollama blobs named by digest. It checks the four-byte GGUF signature, which alone cannot establish that the model is complete or usable. The Hub scan reads named files under model snapshots. It follows file links inside the selected directories, including the Hub’s shared Xet blobs. Directory links, orphan Hub blobs, unfinished downloads and files belonging to other datasets are outside the default scan.
+
+Use `HF_HUB_CACHE` and `OLLAMA_MODELS` to select custom locations. The Ollama default is `~/.ollama/models`, falling back to `/usr/share/ollama/.ollama/models` on Linux. With `--ollama`, the scan also reads small local manifests to label directly referenced blobs. A label means a manifest points to a file. Only `--verify` compares contents across files. The scan skips full reads when the reported allocated bytes fall below the file size. Use local, fully downloaded folders to avoid triggering a cloud drive’s sync.
+
+If you decide to remove a model, use its owner’s cache or model manager. Deleting a blob by hand can break several working models.
 
 ## What changed between these two GGUFs?
 
