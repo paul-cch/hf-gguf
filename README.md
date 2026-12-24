@@ -15,6 +15,24 @@ hf gguf --disk
 
 The first memory query downloads a small index from Hugging Face. **No model weights are downloaded.** The extension reads the amount of installed RAM locally and reserves up to 3 GiB by default. Choose a different machine with `--memory` or leave more room for other apps with `--reserve`.
 
+## How many tokens can I fit in RAM?
+
+```sh
+model=unsloth/Muse-Glimmer-1.5-30B-GGUF:UD-IQ3_XXS
+hf gguf context "$model" -m 16 --reserve 3
+hf gguf context "$model" -m 16 --kv q8_0:q4_0 --context 6321 --json
+hf gguf context "$model" -m 20 --mode batch --csv > glimmer-scoring.csv
+```
+
+At 16 GiB with 3 GiB kept free, the plan fits 51,968 chat tokens with F16. Switch to Q8 keys and Q4 values and it fits 133,376. For this file the cache grows quickly until 2,304 tokens, then much more slowly. [See the curves](https://paul-cch.github.io/which-gguf/context-length/) and [check the accuracy trade-off](https://paul-cch.github.io/which-gguf/kv-cache/).
+
+1. Use `OWNER/REPO:QUANT` or a public GGUF link, including a link to a later part of a split model. The same file links work in `hf gguf` and `hf gguf diff`. The lookup uses the indexed revision. A different commit or a file outside the snapshot returns an error.
+2. Leave out `--context` to compare the longest planned chat window for every supported cache pair. The grid starts at 2,048 tokens. It ends at the lower of the file’s limit and 262,144 tokens. A request between steps rounds up, so 6,321 becomes 6,400.
+3. Use `--mode batch` for one chunk of text in llama-perplexity b13638. It keeps scores for half the window. At the same length that can take far more memory than chat. Use `--mode library` to compare only the buffers in the standard picker.
+4. The JSON object contains a `results` list. Check `fits` for the requested length. A null `max_tokens` means no step fits. A true `noncontiguous_fit` means that some shorter windows exceed the budget. The CSV lists each length and cache pair. Use `--kv` with `--command` to get one local launch command. Put all GGUF parts together in the working directory first.
+
+These are estimates for one text sequence on CPU. Keep room for peak memory and include the reply in your window. [Read the method](https://github.com/paul-cch/which-gguf/blob/v1.6.0/tools/cache_study/contexts.md).
+
 ## Do I have the same GGUF twice?
 
 Start with a quick scan. It lists the largest files, counts links to the same file once and tells you how many bytes a full comparison would read. The scan runs locally. It never writes to the model folders, deletes files or sends paths anywhere.
@@ -160,8 +178,8 @@ hf extensions remove gguf
 
 ## Data and privacy
 
-The [planner](https://github.com/paul-cch/which-gguf/blob/v1.5.1/which_gguf.py) verifies the SHA-256 digest of each index. Queries and machine details stay on your machine. The optional links put the selected plan in the URL fragment. Anyone receiving that link can see the model and memory settings.
+The [planner](https://github.com/paul-cch/which-gguf/blob/v1.6.0/which_gguf.py) verifies the SHA-256 digest of each index. Queries and machine details stay on your machine. The optional links put the selected plan in the URL fragment. Anyone receiving that link can see the model and memory settings.
 
-`--offline` disables index downloads. Cache the text, vision, MTP or comparison index you need by running the relevant command online once. The parent `hf` CLI can make its own extension update checks. For an isolated installation, use Python 3.10+ and `python3 -m pip install .` inside a virtual environment. Run `hf-gguf --offline` or `hf-gguf diff --offline` directly to avoid the parent CLI. Run the tests with `python3 -m unittest discover -s tests`.
+`--offline` disables index downloads. Cache the text, vision, MTP, context length or comparison index you need by running the relevant command online once. The parent `hf` CLI can make its own extension update checks. For an isolated installation, use Python 3.10+ and `python3 -m pip install .` inside a virtual environment. Run `hf-gguf --offline`, `hf-gguf context --offline` or `hf-gguf diff --offline` directly to avoid the parent CLI. Run the tests with `python3 -m unittest discover -s tests`.
 
 Community extension from [Which GGUF?](https://github.com/paul-cch/which-gguf) · [MIT](LICENSE)

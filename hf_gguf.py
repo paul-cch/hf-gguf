@@ -42,6 +42,7 @@ def arguments(argv):
         description=__doc__,
         allow_abbrev=False,
         epilog="Try hf gguf Qwen3.5-4B -m 16 or hf gguf unsloth/Qwen3.5-4B-GGUF:Q4_K_M -c 128K. "
+        "Use hf gguf context --help to find the longest context for a file. "
         "Use hf gguf diff --help to compare tensor formats and shared files. "
         "Use hf gguf scan --help to check local copies across model folders.",
     )
@@ -49,7 +50,7 @@ def arguments(argv):
         "model",
         nargs="?",
         default="",
-        help="name, base model, owner/repo or owner/repo:QUANT",
+        help="name, owner/repo[:QUANT] or a public Hub model or GGUF URL",
     )
     parser.add_argument(
         "-m",
@@ -136,7 +137,7 @@ def arguments(argv):
         help="print only the first fitting POSIX shell command, without running it",
     )
     plans.mtp_options(parser)
-    parser.add_argument("--version", action="version", version="hf gguf 1.4.0")
+    parser.add_argument("--version", action="version", version="hf gguf 1.5.0")
     args = parser.parse_args(argv)
     if args.keep_free is not None:
         if not math.isfinite(args.keep_free * GIB) or args.keep_free < 0:
@@ -160,9 +161,13 @@ def arguments(argv):
     if args.limit < 1:
         parser.error("--limit must be positive")
     args.model = args.model.strip()
-    if args.model.startswith("https://huggingface.co/"):
-        args.model = args.model.removeprefix("https://huggingface.co/").rstrip("/")
-    if ":" in args.model:
+    try:
+        args.link = plans.hub_link(args.model)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.link:
+        args.model = args.link[0]
+    elif ":" in args.model:
         args.model, _, label = args.model.partition(":")
         if not label or not args.model or args.quant or ":" in label:
             parser.error("specify one quantization with :LABEL or --quant")
@@ -274,7 +279,9 @@ def cache_plan(row, args, free, seen):
     if args.cached and cached != len(parts):
         return False
     missing = sum(
-        part["bytes"] for (_, part), state in zip(parts, states) if state != "cached"
+        part["bytes"]
+        for (_, part), state in zip(parts, states, strict=True)
+        if state != "cached"
     )
     if args.disk:
         keep = math.ceil(args.keep_free * GIB)
@@ -316,7 +323,7 @@ def cache_plan(row, args, free, seen):
 def cache_command(row, parts, states, extra):
     """Use the CLI to resolve snapshot paths, without publishing private paths."""
     steps = []
-    for i, ((source, part), state) in enumerate(zip(parts, states)):
+    for i, ((source, part), state) in enumerate(zip(parts, states, strict=True)):
         variable = (
             "MODEL" if i == 0 else "EXTRA" if extra and i == len(parts) - 1 else None
         )
@@ -518,6 +525,10 @@ def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
     try:
+        if argv and argv[0] == "context":
+            from which_gguf_context import main as context
+
+            return context(argv[1:], prog="hf gguf context", detect=ram)
         if argv and argv[0] == "scan":
             from hf_gguf_scan import run
 
@@ -528,6 +539,7 @@ def main(argv=None):
             return run(argv[1:])
         args = arguments(argv)
         index = plans.load_index(args.offline)
+        plans.select_link(index, args, args.link)
         return show(find(index, args), args, index)
     except (OSError, URLError, ValueError) as err:
         print(f"hf gguf: {err}", file=sys.stderr)

@@ -17,6 +17,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
+import which_gguf as plans
+
 REVISION = "4e40bd0ed898876da4b56fd31cea73fa6bf30625"
 INDEX_URL = f"https://raw.githubusercontent.com/paul-cch/which-gguf/{REVISION}/docs/gguf-diff/layouts.bin"
 DIGEST = "8d7bd768cff9be9f0cbee0d46cc9726dd02c0a3d38214420d3c7ad0b6d95f567"
@@ -79,6 +81,17 @@ def load_index(offline=False):
 
 
 def resolve(index, spec):
+    link = plans.hub_link(spec)
+    if link:
+        name, quant = plans.link_build(
+            link,
+            (
+                (b[1], b[2], b[3], (part[1] for part in b[5]))
+                for b in index["builds"]
+                if b[1].casefold() == link[0].casefold()
+            ),
+        )
+        spec = name + ":" + quant
     repo, sep, label = spec.partition(":")
     if not sep or not repo or not label or ":" in label:
         raise ValueError(
@@ -270,9 +283,13 @@ def run(argv):
         allow_abbrev=False,
         epilog="Example: hf gguf diff unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL UD-Q5_K_XL --group lookup",
     )
-    parser.add_argument("a", metavar="OWNER/REPO:QUANT", help="reference build")
     parser.add_argument(
-        "b", metavar="QUANT", help="label in A's repo or a full OWNER/REPO:QUANT"
+        "a", metavar="OWNER/REPO:QUANT", help="reference build or public GGUF file URL"
+    )
+    parser.add_argument(
+        "b",
+        metavar="QUANT",
+        help="label in A's repo, OWNER/REPO:QUANT or a GGUF file link",
     )
     parser.add_argument(
         "--group", choices=GROUPS, help="limit tensor statistics and rows to this group"
