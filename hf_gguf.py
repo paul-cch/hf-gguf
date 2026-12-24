@@ -7,6 +7,7 @@ import json
 import math
 import os
 import shlex
+import shutil
 import sys
 from pathlib import Path
 from urllib.error import URLError
@@ -14,6 +15,7 @@ from urllib.error import URLError
 import psutil
 import which_gguf as plans
 from huggingface_hub import try_to_load_from_cache
+from huggingface_hub.constants import HF_HUB_CACHE
 
 GIB = 2**30
 
@@ -101,6 +103,17 @@ def arguments(argv):
         help="require every part at the indexed revision in the local Hub cache",
     )
     parser.add_argument(
+        "--disk",
+        action="store_true",
+        help="count missing files and check free space on the Hub cache volume",
+    )
+    parser.add_argument(
+        "--keep-free",
+        type=float,
+        metavar="GIB",
+        help="leave this much disk space after downloading (enables --disk, default 2 GiB)",
+    )
+    parser.add_argument(
         "--offline", action="store_true", help="use only previously cached indexes"
     )
     parser.add_argument(
@@ -121,8 +134,16 @@ def arguments(argv):
         help="print only the first fitting POSIX shell command, without running it",
     )
     plans.mtp_options(parser)
-    parser.add_argument("--version", action="version", version="hf gguf 1.1.1")
+    parser.add_argument("--version", action="version", version="hf gguf 1.2.0")
     args = parser.parse_args(argv)
+    if args.keep_free is not None:
+        if not math.isfinite(args.keep_free * GIB) or args.keep_free < 0:
+            parser.error(
+                "--keep-free must be a nonnegative amount of disk space in GiB"
+            )
+        args.disk = True
+    else:
+        args.keep_free = 2.0
     args.detected = args.memory is None
     if args.detected:
         args.memory = ram()
@@ -161,42 +182,39 @@ def arguments(argv):
     return args
 
 
-def cached_file(source, part):
+def cache_entry(source, part):
+    """Distinguish a missing part from a snapshot that needs manual inspection."""
     path = try_to_load_from_cache(
         source["repo"], part["path"], revision=source["revision"]
     )
-    if (
-        isinstance(path, str)
-        and Path(path).is_file()
-        and Path(path).stat().st_size == part["bytes"]
-    ):
-        return path
+    if not isinstance(path, str):
+        return "missing", None
+    if not Path(path).is_file() or Path(path).stat().st_size != part["bytes"]:
+        return "conflict", None
+    return "cached", path
+
+
+def cache_free():
+    """Measure the cache filesystem without creating directories."""
+    root = Path(HF_HUB_CACHE).expanduser().absolute()
+    try:
+        while not root.exists() and not root.is_symlink() and root.parent != root:
+            root = root.parent
+        if root.is_dir():
+            return shutil.disk_usage(root).free
+    except OSError:
+        pass
     return None
 
 
-def local_command(row):
-    """Match all parts by snapshot and size without opening model contents."""
-    parts = [cached_file(row, part) for part in row["files"]]
-    if not all(parts):
-        return None
+def local_args(row, model, extra):
     if row.get("mtp"):
-        draft = row["draft"]
-        extra = cached_file(draft, draft) if draft else None
-        if draft and not extra:
-            return None
-        opts = plans.mtp_args(row, parts[0], extra) + ["--offline"]
-        if any(any(ord(c) < 32 or ord(c) == 127 for c in arg) for arg in opts):
-            raise ValueError("A local path contains control characters.")
-        return shlex.join(opts)
-    cmd = ["llama-cli", "-m", parts[0], "--offline"]
+        return plans.mtp_args(row, model, extra) + ["--offline"]
+    cmd = ["llama-cli", "-m", model, "--offline"]
     if "projector" in row:
-        p = row["projector"]
-        image = cached_file(p, p)
-        if not image:
-            return None
         cmd += [
             "--mmproj",
-            image,
+            extra,
             "--no-mmproj-offload",
             "--image",
             "./photo.jpg",
@@ -233,9 +251,100 @@ def local_command(row):
         "-ctv",
         row["kv"],
     ]
-    if any(any(ord(c) < 32 or ord(c) == 127 for c in arg) for arg in cmd):
-        raise ValueError("A local path contains control characters.")
-    return shlex.join(cmd)
+    return cmd
+
+
+def cache_plan(row, args, free, seen):
+    """Account for each pinned part and use that same cache in the printed command."""
+    parts = [(row, part) for part in row["files"]]
+    extra = row.get("draft") or row.get("projector")
+    if extra:
+        parts.append((extra, extra))
+    states, paths = [], []
+    for source, part in parts:
+        key = source["repo"], source["revision"], part["path"], part["bytes"]
+        if key not in seen:
+            seen[key] = cache_entry(source, part)
+        state, path = seen[key]
+        states.append(state)
+        paths.append(path)
+    cached = states.count("cached")
+    if args.cached and cached != len(parts):
+        return False
+    missing = sum(
+        part["bytes"] for (_, part), state in zip(parts, states) if state != "cached"
+    )
+    if args.disk:
+        keep = math.ceil(args.keep_free * GIB)
+        spare = None if free is None else free - keep - missing
+        if "conflict" in states:
+            status = "conflict"
+        elif not missing:
+            status = "cached"
+        elif spare is None:
+            status = "unknown"
+        else:
+            status = "fits" if spare >= 0 else "over"
+        row["disk"] = {
+            "status": status,
+            "free_bytes": free,
+            "keep_free_bytes": keep,
+            "missing_bytes": missing,
+            "cached_bytes": row["file_bytes"] - missing,
+            "spare_bytes": spare,
+            "parts": len(parts),
+            "cached_parts": cached,
+            "conflicting_parts": states.count("conflict"),
+        }
+        if status not in ("cached", "fits"):
+            row["command"] = None
+            return args.check
+    if row["status"] == "over":
+        row["command"] = None
+    elif args.cached:
+        cmd = local_args(row, paths[0], paths[-1] if extra else None)
+        if any(any(ord(c) < 32 or ord(c) == 127 for c in arg) for arg in cmd):
+            raise ValueError("A local path contains control characters.")
+        row["command"] = shlex.join(cmd)
+    else:
+        row["command"] = cache_command(row, parts, states, extra)
+    return True
+
+
+def cache_command(row, parts, states, extra):
+    """Use the CLI to resolve snapshot paths, without publishing private paths."""
+    steps = []
+    for i, ((source, part), state) in enumerate(zip(parts, states)):
+        variable = (
+            "MODEL" if i == 0 else "EXTRA" if extra and i == len(parts) - 1 else None
+        )
+        if not variable and state == "cached":
+            continue
+        cmd = shlex.join(
+            [
+                "hf",
+                "download",
+                source["repo"],
+                part["path"],
+                "--revision",
+                source["revision"],
+                "--quiet",
+            ]
+        )
+        if state == "cached":
+            cmd = "HF_HUB_OFFLINE=1 " + cmd
+        if variable:
+            steps.append(f'{variable}="$({cmd})"')
+        else:
+            steps.append(cmd + " >/dev/null")
+    opts = local_args(row, "MODEL", "EXTRA" if extra else None)
+    steps.append(
+        " ".join(
+            '"$' + arg + '"' if arg in ("MODEL", "EXTRA") else shlex.quote(arg)
+            for arg in opts
+        )
+    )
+    return " &&\n".join(steps)
 
 
 def find(index, args):
@@ -252,12 +361,12 @@ def find(index, args):
         else plans.candidates
     )
     options = {}
+    seen = {}
+    free = cache_free() if args.disk else None
     for row, rank in search(index, args):
-        if args.cached:
-            command = local_command(row)
-            if not command:
+        if args.cached or args.disk:
+            if not cache_plan(row, args, free, seen):
                 continue
-            row["command"] = None if row["status"] == "over" else command
         elif row["command"] and not args.mtp:
             # Force the CPU settings used by the memory planner.
             # The vision command already fixes both thread counts and --fit.
@@ -268,12 +377,12 @@ def find(index, args):
                 "llama-cli -m", f"llama-cli {option} -m", 1
             )
         key = plans.variant_key(row) if args.all else row["model"]
-        score = (max(0, -row["spare_bytes"]), rank)
+        score = (row["command"] is None, max(0, -row["spare_bytes"]), rank)
         if key not in options or score < options[key][0]:
             options[key] = (score, row)
     rows = [r for _, r in options.values()]
     if args.all:
-        rows.sort(key=lambda r: r["total_bytes"])
+        rows.sort(key=lambda r: (r["command"] is None, r["total_bytes"]))
     return rows[: args.limit]
 
 
@@ -292,8 +401,16 @@ def show(rows, args, index):
             f"CPU / {args.memory:g} GiB {kind}, {args.reserve:g} reserved / {args.context // 1024}K context / {args.kv} KV"
         )
         print(f"Which GGUF? / {index['snapshot']} / planned buffers in GiB")
+        if args.disk:
+            print(
+                f"Hub cache / keep {args.keep_free:g} GiB free on disk. Each row is a separate choice."
+            )
         if not rows:
-            if args.mtp and not args.cached:
+            if args.disk and not args.cached:
+                print(
+                    "No matching plan fits both budgets. Use owner/repo:QUANT for a breakdown."
+                )
+            elif args.mtp and not args.cached:
                 print(
                     f"No matching CPU MTP plan. Check the build, draft and context at {plans.APP}mtp/index.html"
                 )
@@ -309,11 +426,39 @@ def show(rows, args, index):
                 f"Outside the {index['counts']['repositories']}-repository snapshot? Check a public file at {plans.APP}inspect.html"
             )
             return 1
-        print(f"\n{'Disk':>6} {'RAM':>6} {'Spare':>7}  {'Quant':<14}  Repository")
+        if args.disk:
+            free = rows[0]["disk"]["free_bytes"]
+            if free is None:
+                print("Could not measure free space. Only complete cache hits can run.")
+            else:
+                print(
+                    f"Free now: {free / GIB:.2f} GiB. New counts files missing at the pinned revision."
+                )
+        new = f"{'New':>7} " if args.disk else ""
+        print(f"\n{'Disk':>6} {new}{'RAM':>6} {'Spare':>7}  {'Quant':<14}  Repository")
         for r in rows:
+            new = f"{r['disk']['missing_bytes'] / GIB:7.2f} " if args.disk else ""
             print(
-                f"{r['file_bytes'] / GIB:6.2f} {r['total_bytes'] / GIB:6.2f} {r['spare_bytes'] / GIB:7.2f}  {r['quant']:<14}  {r['repo']}"
+                f"{r['file_bytes'] / GIB:6.2f} {new}{r['total_bytes'] / GIB:6.2f} {r['spare_bytes'] / GIB:7.2f}  {r['quant']:<14}  {r['repo']}"
             )
+            if args.disk:
+                disk = r["disk"]
+                label = f"{disk['cached_parts']}/{disk['parts']} cached"
+                if disk["status"] == "conflict":
+                    label += (
+                        " · file size mismatch, inspect the cache before downloading"
+                    )
+                elif disk["status"] == "over":
+                    label += (
+                        f" · disk short by {abs(disk['spare_bytes']) / GIB:.3f} GiB"
+                    )
+                elif disk["status"] == "unknown":
+                    label += " · disk space unknown"
+                elif disk["status"] == "cached":
+                    label += " · no model download"
+                else:
+                    label += f" · {disk['spare_bytes'] / GIB:.2f} GiB disk spare after reserve"
+                print("        " + label)
             if args.mtp:
                 print("                        " + plans.describe_mtp(r))
             if args.vision:
@@ -325,7 +470,7 @@ def show(rows, args, index):
         window = f"{limit // 1024}K" if limit else "none"
         status = {"fits": "Fits", "tight": "Tight fit", "over": "Over budget"}
         print(
-            f"\n{status[best['status']]} · Largest tested context that fits: {window}"
+            f"\nRAM: {status[best['status']]} · Largest tested context that fits: {window}"
         )
         print(
             "  ".join(
@@ -335,7 +480,7 @@ def show(rows, args, index):
         )
         if args.vision and best["image_may_fill_context"]:
             print("A large image may fill this context. Try a smaller image cap.")
-        if not fits:
+        if best["status"] == "over":
             alternatives = [
                 f"--kv {kv}"
                 for kv, size in best["total_bytes_by_cache"].items()
@@ -348,9 +493,13 @@ def show(rows, args, index):
             else:
                 print("Try a smaller model or a smaller weight file.")
         if fits:
-            if args.cached:
+            if args.cached or (args.disk and best["disk"]["status"] == "cached"):
                 print(
                     "\nLocal files matched by revision and size. Contents have not been hashed."
+                )
+            elif args.disk:
+                print(
+                    "\nReview the model terms. This command uses the Hub cache. Temporary files can use extra space."
                 )
             else:
                 print(

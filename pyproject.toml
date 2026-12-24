@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hf-gguf"
-version = "1.1.1"
-description = "Find GGUF files that fit your RAM, compare KV cache sizes and print a pinned llama.cpp command."
+version = "1.2.0"
+description = "Check RAM, disk space and cached GGUF files before downloading a local model for llama.cpp."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

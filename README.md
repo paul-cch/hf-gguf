@@ -1,6 +1,6 @@
 # hf gguf
 
-**Check how much RAM a GGUF will need before you download it.** This extension for the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli-extensions) finds files that fit your CPU memory, compares KV cache settings and prints the command to run them in llama.cpp.
+**Check RAM and disk space before you download a GGUF.** This extension for the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli-extensions) counts files you already have, compares KV cache settings and prints a command to run the model in llama.cpp.
 
 [Try it in your browser](https://huggingface.co/spaces/paulccg/which-gguf) · [See the measurements](https://huggingface.co/datasets/paulccg/which-gguf) · [Which GGUF? source](https://github.com/paul-cch/which-gguf)
 
@@ -10,10 +10,24 @@ With a recent `hf` on your PATH, review the [extension code](hf_gguf.py) and ins
 
 ```sh
 hf extensions install paul-cch/hf-gguf
-hf gguf
+hf gguf --disk
 ```
 
 The first query downloads a small index from Hugging Face. **No model weights are downloaded.** The extension reads the amount of installed RAM locally and reserves up to 3 GiB by default. Choose a different machine with `--memory` or leave more room for other apps with `--reserve`.
+
+## Can I download it and still have 20 GiB free?
+
+```sh
+hf gguf unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M -m 48 --keep-free 20
+```
+
+This two-part model needs 32.77 GiB on disk. With 48 GiB of RAM it fits at 8K. If the disk has 30 GiB free and neither part is cached, the extension shows the shortfall and withholds the download command. Changing the context can save RAM but won’t shrink either file.
+
+1. **Disk** is the full file size. **New** counts missing parts at the pinned revision. The check includes the image encoder with `--vision` and any separate draft with `--mtp`. It reads paths and sizes without hashing the weights.
+2. **`--disk`** checks free space on the [Hub cache](https://huggingface.co/docs/huggingface_hub/guides/manage-cache) volume and keeps 2 GiB free by default. **`--keep-free 20`** turns on the check and changes that disk reserve. Set `HF_HUB_CACHE` before running both the check and the command if the cache belongs on another drive.
+3. **Run commands** in this mode use the Hub cache directly. They skip cached shards and ask `hf` for cached paths in offline mode. If an existing part has the wrong size, inspect it with [`hf cache verify`](https://huggingface.co/docs/huggingface_hub/guides/manage-cache) first. The extension leaves the files alone.
+
+Each row assumes you download just that choice. The estimate counts whole missing files. Resumed or shared content can cost less. Temporary data, quotas, separate mounts and concurrent downloads can change how much space you actually need. Run the check again if your free space changes.
 
 ## Get a 128K context on a 16 GiB machine
 
@@ -85,7 +99,7 @@ hf extensions remove gguf
 1. **RAM** adds weight, context and compute allocations for one CPU process. Vision plans include the image encoder and any change in microbatch size. Token budgets include the prompt, reply and images. The text and vision commands use two CPU threads and repack the weights. MTP uses four threads with repacking off, so compare its totals with the MTP baseline. All three use CPU only. The repacked buffers depend on CPU features and the llama.cpp build. Actual peak usage can differ.
 2. **Spare** subtracts that total and the reserve from your memory budget. Less than 0.5 GiB spare is a tight fit. The detected budget uses physical memory rounded down to a quarter GiB, capped by a visible Linux cgroup memory limit when available. It cannot see all VM limits or predict other apps’ usage.
 3. **Search** uses a [fixed snapshot](https://huggingface.co/datasets/paulccg/which-gguf) of 2,185 builds from 157 repositories. Name searches return fitting options. An exact indexed repository also shows a result when it exceeds your budget. The default picks one file per model, preferring familiar four-bit formats. The order follows the index snapshot. It does not rank model quality.
-4. **Automation** can use `--json` for an array or `--command` for a POSIX shell command. Exit code 0 means at least one plan fits, 1 means no matching fit, and 2 means invalid input or an index error. No command is offered for an over-budget plan.
+4. **Scripts** can use `--json` for an array or `--command` for a POSIX shell command. Exit code 0 means at least one plan fits, 1 means no matching fit, and 2 means invalid input or an index error. The top-level `status` describes RAM. With `--disk`, check `disk.status` and `disk.missing_bytes` too. A null `command` means the plan failed a check.
 
 ## Data and privacy
 

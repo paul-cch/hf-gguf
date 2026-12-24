@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shlex
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -222,6 +224,150 @@ class Plans(unittest.TestCase):
             (code, row["spare_bytes"], row["vision_delta_bytes"]), (1, -GIB // 2, GIB)
         )
 
+    def test_partial_cache_keeps_disk_and_ram_budgets_independent(self):
+        args = ["demo/Example-GGUF:Q4_K_M", "--keep-free", "20", "--json"]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / PARTS[1]["path"]
+            path.write_bytes(b"abc")
+
+            def lookup(repo, filename, revision):
+                return str(path) if filename == path.name and revision == REV else None
+
+            with patch.object(cli, "try_to_load_from_cache", side_effect=lookup):
+                for free, ram, code, disk, status in (
+                    (20 * GIB + 3, "16", 0, "fits", "fits"),
+                    (20 * GIB + 2, "16", 1, "over", "fits"),
+                    (21 * GIB, "9", 1, "fits", "over"),
+                    (None, "16", 1, "unknown", "fits"),
+                ):
+                    with (
+                        self.subTest(free=free, ram=ram),
+                        patch.object(cli, "cache_free", return_value=free),
+                    ):
+                        result, raw = self.invoke(*args, "-m", ram)
+                        (row,) = json.loads(raw)
+                        self.assertEqual(
+                            (result, row["status"], row["disk"]["status"]),
+                            (code, status, disk),
+                        )
+                        self.assertEqual(row["disk"]["missing_bytes"], 3)
+                        self.assertEqual(row["disk"]["cached_bytes"], 3)
+                        self.assertEqual(row["disk"]["cached_parts"], 1)
+                        self.assertNotIn(folder, raw)
+                        if code:
+                            self.assertIsNone(row["command"])
+                        else:
+                            self.assertIn(PARTS[0]["path"], row["command"])
+                            self.assertNotIn(PARTS[1]["path"], row["command"])
+                            self.assertNotIn("--local-dir", row["command"])
+
+    def test_cached_hit_needs_no_new_disk_and_conflict_stops_download(self):
+        args = ["demo/Example-GGUF", "--disk", "--json", "-m", "16"]
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(cli, "cache_free", return_value=0),
+        ):
+            root = Path(folder)
+            for part in PARTS:
+                (root / part["path"]).write_bytes(b"abc")
+            with patch.object(
+                cli,
+                "try_to_load_from_cache",
+                side_effect=lambda repo, filename, revision: str(root / filename),
+            ):
+                code, raw = self.invoke(*args)
+                (row,) = json.loads(raw)
+                self.assertEqual(
+                    (code, row["disk"]["status"], row["disk"]["missing_bytes"]),
+                    (0, "cached", 0),
+                )
+                self.assertIn("HF_HUB_OFFLINE=1", row["command"])
+                self.assertNotIn(folder, raw)
+                (root / PARTS[1]["path"]).write_bytes(b"x")
+                with patch.object(cli, "cache_free", return_value=100 * GIB):
+                    code, raw = self.invoke(*args)
+                    (row,) = json.loads(raw)
+                    self.assertEqual(
+                        (code, row["command"], row["disk"]["status"]),
+                        (1, None, "conflict"),
+                    )
+                    self.assertEqual(row["disk"]["conflicting_parts"], 1)
+
+    def test_mtp_and_vision_include_the_extra_file(self):
+        for mode, name, size in (
+            ("--vision", "image.gguf", 5),
+            ("--mtp", DRAFT["path"], 7),
+        ):
+            args = ["demo/Example-GGUF", mode, "--disk", "-m", "16"]
+            with (
+                self.subTest(mode=mode),
+                patch.object(cli, "cache_free", return_value=2 * GIB + size + 5),
+                patch.object(cli, "try_to_load_from_cache", return_value=None),
+            ):
+                code, raw = self.invoke(*args, "--json")
+                (row,) = json.loads(raw)
+                self.assertEqual((code, row["disk"]["missing_bytes"]), (1, size + 6))
+                self.assertEqual(self.invoke(*args, "--command"), (1, ""))
+                code, raw = self.invoke(*args, "--keep-free", "0", "--command")
+                self.assertEqual(code, 0)
+                self.assertIn(name, raw)
+                self.assertIn('"$EXTRA"', raw)
+                self.assertIn('"$MODEL"', raw)
+                self.assertNotIn("--local-dir", raw)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX command syntax")
+    def test_disk_command_quotes_output_and_stops_if_a_shard_is_missing(self):
+        args = ["demo/Example-GGUF", "--vision", "--disk", "-m", "16", "--command"]
+        with (
+            patch.object(cli, "cache_free", return_value=10 * GIB),
+            patch.object(cli, "try_to_load_from_cache", return_value=None),
+        ):
+            code, command = self.invoke(*args)
+        self.assertEqual(code, 0)
+        helpers = """
+        hf() {
+            if [ "$3" = "$FAIL" ]; then return 14; fi
+            printf '%s/%s\\n' "$ROOT" "$3"
+        }
+        """
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        fake = Path(temp.name) / "llama-cli"
+        fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+        fake.chmod(0o700)
+        for fail in ("", PARTS[0]["path"], PARTS[1]["path"], "image.gguf"):
+            env = {
+                "ROOT": "/a folder/it's mine/$literal",
+                "FAIL": fail,
+                "PATH": temp.name,
+            }
+            proc = subprocess.run(
+                ["/bin/sh", "-c", helpers + command],
+                env=env,
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+            if fail:
+                self.assertEqual((proc.returncode, proc.stdout), (14, ""))
+            else:
+                self.assertEqual(proc.returncode, 0)
+                opts = proc.stdout.splitlines()
+                self.assertIn(env["ROOT"] + "/" + PARTS[0]["path"], opts)
+                self.assertIn(env["ROOT"] + "/image.gguf", opts)
+                self.assert_planner_flags(opts)
+
+    def test_volume_detection_does_not_create_directories(self):
+        with tempfile.TemporaryDirectory() as folder:
+            absent = Path(folder) / "missing/cache"
+            with patch.object(cli, "HF_HUB_CACHE", str(absent)):
+                self.assertGreater(cli.cache_free(), 0)
+                self.assertFalse(absent.parent.exists())
+                with patch.object(
+                    cli.shutil, "disk_usage", side_effect=PermissionError()
+                ):
+                    self.assertIsNone(cli.cache_free())
+
     def test_container_limit_and_quarter_gib_rounding(self):
         with (
             patch.object(cli.psutil, "virtual_memory") as vm,
@@ -241,6 +387,9 @@ class Plans(unittest.TestCase):
             ["--ctx", "7K"],
             ["demo/link?token=redacted"],
             ["demo:x", "-q", "y"],
+            ["--keep-free", "-1"],
+            ["--keep-free", "nan"],
+            ["--keep-free", "inf"],
         ):
             with self.assertRaises(SystemExit) as ex, redirect_stderr(io.StringIO()):
                 cli.arguments(
