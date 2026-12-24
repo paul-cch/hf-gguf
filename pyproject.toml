@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hf-gguf"
-version = "1.2.0"
-description = "Check RAM, disk space and cached GGUF files before downloading a local model for llama.cpp."
+version = "1.3.0"
+description = "Compare GGUF tensor formats, shared shards, disk space and RAM before downloading a local model for llama.cpp."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -25,4 +25,4 @@ Source = "https://github.com/paul-cch/hf-gguf"
 Engine = "https://github.com/paul-cch/which-gguf"
 
 [tool.setuptools]
-py-modules = ["hf_gguf"]
+py-modules = ["hf_gguf", "hf_gguf_diff"]

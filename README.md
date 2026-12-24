@@ -1,19 +1,41 @@
 # hf gguf
 
-**Check RAM and disk space before you download a GGUF.** This extension for the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli-extensions) counts files you already have, compares KV cache settings and prints a command to run the model in llama.cpp.
+**Compare two GGUFs and check RAM and disk space before downloading.** This extension for the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli-extensions) shows which tensors change, counts files you already have and prints a command to run a model in llama.cpp.
 
 [Try it in your browser](https://huggingface.co/spaces/paulccg/which-gguf) · [See the measurements](https://huggingface.co/datasets/paulccg/which-gguf) · [Which GGUF? source](https://github.com/paul-cch/which-gguf)
 
 ## Install
 
-With a recent `hf` on your PATH, review the [extension code](hf_gguf.py) and install it from GitHub.
+With a recent `hf` on your PATH, review the [planner](hf_gguf.py) and [comparison code](hf_gguf_diff.py) and install the extension from GitHub.
 
 ```sh
 hf extensions install paul-cch/hf-gguf
 hf gguf --disk
 ```
 
-The first query downloads a small index from Hugging Face. **No model weights are downloaded.** The extension reads the amount of installed RAM locally and reserves up to 3 GiB by default. Choose a different machine with `--memory` or leave more room for other apps with `--reserve`.
+The first memory query downloads a small index from Hugging Face. **No model weights are downloaded.** The extension reads the amount of installed RAM locally and reserves up to 3 GiB by default. Choose a different machine with `--memory` or leave more room for other apps with `--reserve`.
+
+## What changed between these two GGUFs?
+
+```sh
+hf gguf diff unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q4_K_XL UD-Q8_K_XL
+```
+
+The Q8 download is 4.64 GB larger. Exactly 394 tensors switch from Q8_0 to BF16, accounting for the entire difference. The routed experts stay in MXFP4. [Open this pair in GGUF Diff](https://paul-cch.github.io/which-gguf/gguf-diff/#a=unsloth%2FNemoChonk-Nano-95B-A7B-Preview-GGUF%3AUD-Q4_K_XL&b=unsloth%2FNemoChonk-Nano-95B-A7B-Preview-GGUF%3AUD-Q8_K_XL).
+
+Use an exact repository and label for the first build. Give the second label on its own or specify another repository. Compare just the routed experts, save a tensor directory or inspect the file hashes.
+
+```sh
+hf gguf diff unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-Q3_K_XL UD-Q4_K_XL --group experts
+hf gguf diff unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL UD-Q5_K_XL --csv > qwen4.csv
+hf gguf diff unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-IQ1_S UD-IQ1_M --offline --json
+```
+
+1. **File sizes** cover all parts. In the last example the total grows by 17.42 GB. The two builds share one 110.60 GB file by SHA-256. If you have the first build, 139.81 GB of the second consists of files absent from the first. Actual transfers depend on your cache, file paths and chunk reuse. Use [the disk check](#can-i-download-it-and-still-have-20-gib-free) for your machine.
+2. **Tensor groups** narrow the counts and per-tensor rows. `experts` covers routed experts and `shared` covers shared experts. Other groups include `attention`, `token`, `head`, `lookup` and `other`. File totals always refer to the full builds. Only matching tensor names and shapes enter the percentage of values that changed type.
+3. **Output** shows the five biggest changes by default. Use `-n 10` to see ten. Both `--json` and `--csv` include all selected tensors. JSON also includes file hashes, repository revisions and a browser link. Matching layouts do not establish equal weights, speed or quality.
+
+The first comparison fetches a [1.86 MB index](https://github.com/paul-cch/which-gguf/blob/4e40bd0ed898876da4b56fd31cea73fa6bf30625/docs/gguf-diff/layouts.bin) from GitHub and checks its SHA-256 before decompressing. Later comparisons reuse the local copy. The 23 December 2026 snapshot covers [2,185 builds](https://github.com/paul-cch/which-gguf/tree/4e40bd0ed898876da4b56fd31cea73fa6bf30625/tools/gguf_diff). To compare other files, [open the browser tool](https://paul-cch.github.io/which-gguf/gguf-diff/).
 
 ## Can I download it and still have 20 GiB free?
 
@@ -105,6 +127,6 @@ hf extensions remove gguf
 
 The [planner](https://github.com/paul-cch/which-gguf/blob/v1.5.1/which_gguf.py) verifies the SHA-256 digest of each index. Queries and machine details stay on your machine. The optional links put the selected plan in the URL fragment. Anyone receiving that link can see the model and memory settings.
 
-`--offline` disables the planner’s index downloads. Load the text index and any vision or MTP indexes you need once before using it. The parent `hf` CLI can make its own extension update checks. For an isolated installation, use Python 3.10+ and `python3 -m pip install .` inside a virtual environment. Run `hf-gguf --offline` directly to avoid the parent CLI. Run the tests with `python3 -m unittest discover -s tests`.
+`--offline` disables index downloads. Cache the text, vision, MTP or comparison index you need by running the relevant command online once. The parent `hf` CLI can make its own extension update checks. For an isolated installation, use Python 3.10+ and `python3 -m pip install .` inside a virtual environment. Run `hf-gguf --offline` or `hf-gguf diff --offline` directly to avoid the parent CLI. Run the tests with `python3 -m unittest discover -s tests`.
 
 Community extension from [Which GGUF?](https://github.com/paul-cch/which-gguf) · [MIT](LICENSE)
