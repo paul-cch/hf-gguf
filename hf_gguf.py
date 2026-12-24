@@ -1,4 +1,4 @@
-"""Find GGUF files that fit your CPU memory before downloading the weights."""
+"""Check GGUF memory on CPU or Apple silicon before downloading weights."""
 
 from __future__ import annotations
 
@@ -61,7 +61,11 @@ def arguments(argv):
         help="total RAM in GiB (default: detect locally)",
     )
     parser.add_argument(
-        "--reserve", type=float, help="GiB for the OS and other apps (default: up to 3)"
+        "--reserve", type=float, help="GiB for the OS and other apps (default: up to 3 on CPU, 4 on Mac)"
+    )
+    parser.add_argument(
+        "--device", choices=("cpu", "mac"), default="cpu",
+        help="use CPU plans (default) or Apple M3 Metal plans for text",
     )
     parser.add_argument(
         "-c",
@@ -138,7 +142,7 @@ def arguments(argv):
         help="print only the first fitting POSIX shell command, without running it",
     )
     plans.mtp_options(parser)
-    parser.add_argument("--version", action="version", version="hf gguf 1.6.0")
+    parser.add_argument("--version", action="version", version="hf gguf 1.7.0")
     args = parser.parse_args(argv)
     if args.keep_free is not None:
         if not math.isfinite(args.keep_free * GIB) or args.keep_free < 0:
@@ -154,7 +158,7 @@ def arguments(argv):
     if not 1 <= args.memory <= 2048:
         parser.error("choose between 1 and 2048 GiB with --memory")
     if args.reserve is None:
-        args.reserve = min(3, math.floor(args.memory * 2) / 4)
+        args.reserve = min(4 if args.device == "mac" else 3, math.floor(args.memory * 2) / 4)
     if not 0 <= args.reserve < args.memory or not all(
         (4 * n).is_integer() for n in (float(args.reserve), float(args.memory))
     ):
@@ -177,8 +181,9 @@ def arguments(argv):
         parser.error(
             f"use the repository name or check a specific file at {plans.APP}inspect.html"
         )
-    args.device = "cpu"
     args.vision = bool(args.vision or args.projector or args.image_max_tokens)
+    if args.device == "mac" and args.vision:
+        parser.error("Vision plans cover CPU memory only. Use --device cpu with --vision.")
     plans.mtp_settings(parser, args)
     args.pinned = True
     args.offline |= os.getenv("HF_HUB_OFFLINE", "").upper() in {
@@ -245,7 +250,7 @@ def local_args(row, model, extra):
         "--fit",
         "off",
         "-ngl",
-        "0",
+        "all" if row.get("device") == "mac" else "0",
         "-fa",
         "on",
         "-c",
@@ -259,6 +264,8 @@ def local_args(row, model, extra):
         "-ctv",
         row["kv"],
     ]
+    if row.get("device") == "mac":
+        cmd += ["-dev", "MTL0"]
     return cmd
 
 
@@ -378,10 +385,11 @@ def find(index, args):
             if not cache_plan(row, args, free, seen):
                 continue
         elif row["command"] and not args.mtp:
-            # Force the CPU settings used by the memory planner.
-            # The vision command already fixes both thread counts and --fit.
+            # Match the requested planner. Mac commands already supply -t 2 and MTL0.
             option = "--repack"
-            if not args.vision:
+            if args.device == "mac":
+                option += " -tb 2 --fit off --no-mmproj"
+            elif not args.vision:
                 option += " -t 2 -tb 2 --fit off --no-mmproj"
             row["command"] = row["command"].replace(
                 "llama-cli -m", f"llama-cli {option} -m", 1
@@ -407,8 +415,9 @@ def show(rows, args, index):
             print("No matching plan fits. Omit --command for details.", file=sys.stderr)
     else:
         kind = "detected" if args.detected else "specified"
+        pool = "Apple M3 Metal" if args.device == "mac" else "CPU"
         print(
-            f"CPU / {args.memory:g} GiB {kind}, {args.reserve:g} reserved / {args.context // 1024}K context / {args.kv} KV"
+            f"{pool} / {args.memory:g} GiB {kind}, {args.reserve:g} reserved / {args.context // 1024}K context / {args.kv} KV"
         )
         print(f"Which GGUF? / {index['snapshot']} / planned buffers in GiB")
         if args.disk:
@@ -451,6 +460,11 @@ def show(rows, args, index):
             print(
                 f"{r['file_bytes'] / GIB:6.2f} {new}{r['total_bytes'] / GIB:6.2f} {r['spare_bytes'] / GIB:7.2f}  {r['quant']:<14}  {r['repo']}"
             )
+            if args.device == "mac":
+                print(
+                    f"        b{r['llama_build']} · Metal {r['metal_bytes'] // 2**20} MiB + "
+                    f"host {r['host_bytes'] // 2**20} MiB + 2 MiB for rounding"
+                )
             if args.disk:
                 disk = r["disk"]
                 label = f"{disk['cached_parts']}/{disk['parts']} cached"

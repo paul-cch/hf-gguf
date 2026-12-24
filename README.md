@@ -1,6 +1,6 @@
 # hf gguf
 
-**Check RAM and disk space before downloading a GGUF.** This extension for the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli-extensions) can also [find duplicate files](#do-i-have-the-same-gguf-twice), [compare tensor formats](#what-changed-between-these-two-ggufs) and print a command to run the model in llama.cpp.
+**Check RAM, Mac unified memory and disk space before downloading a GGUF.** This extension for the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli-extensions) can also [find duplicate files](#do-i-have-the-same-gguf-twice), [compare tensor formats](#what-changed-between-these-two-ggufs) and print a command to run the model in llama.cpp.
 
 [Try it in your browser](https://huggingface.co/spaces/paulccg/which-gguf) · [See the measurements](https://huggingface.co/datasets/paulccg/which-gguf) · [Which GGUF? source](https://github.com/paul-cch/which-gguf)
 
@@ -13,7 +13,21 @@ hf extensions install paul-cch/hf-gguf
 hf gguf --disk
 ```
 
-The first memory query downloads a small index from Hugging Face. **No model weights are downloaded.** The extension reads the amount of installed RAM locally and reserves up to 3 GiB by default. Choose a different machine with `--memory` or leave more room for other apps with `--reserve`.
+The first memory query downloads a small index from Hugging Face. **No model weights are downloaded.** The extension reads the amount of installed RAM locally and reserves up to 3 GiB in CPU mode or 4 GiB in Mac mode. Choose a different machine with `--memory` or leave more room for other apps with `--reserve`.
+
+## What fits on a Mac?
+
+Add `--device mac` to a text query. This uses the Apple M3 reference even when you run the command on another platform. Set `-m` to model a different machine. The first query in Mac mode fetches a separate checksummed table. With an older installation, run `hf extensions update gguf` first.
+
+```sh
+hf gguf --device mac -m 16 --reserve 4 -c 32k
+hf gguf --device mac unsloth/Qwen3.5-9B-GGUF:Q4_K_M -m 24 -c 32k --kv q8_0 --disk
+hf gguf --device mac ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF:MXFP4 -m 64 -c 32k --kv q8_0 --json
+```
+
+The last example adds 50,444 MiB on Metal, 844 MiB on the host and 2 MiB for rounding. This leaves 9.91 GiB of the 60 GiB budget. Each result names the llama.cpp version used. Startup, macOS and the driver can need more space. A plan includes text only. Image projectors and MTP are available in CPU mode.
+
+[Compare two Mac sizes](https://paul-cch.github.io/which-gguf/mac/) · [Check the method](https://github.com/paul-cch/which-gguf/tree/main/tools/metal)
 
 ## Can I split a model between GPU and RAM?
 
@@ -184,14 +198,14 @@ hf extensions remove gguf
 
 ## How to read the results
 
-1. **RAM** adds weight, context and compute allocations for one CPU process. Vision plans include the image encoder and any change in microbatch size. Token budgets include the prompt, reply and images. The text and vision commands use two CPU threads and repack the weights. MTP uses four threads with repacking off, so compare its totals with the MTP baseline. All three use CPU only. The repacked buffers depend on CPU features and the llama.cpp build. Actual peak usage can differ.
+1. **RAM** adds weight, context and compute allocations for one CPU process by default. Mac mode uses one shared pool for Metal and host memory. Vision plans include the image encoder and any change in microbatch size. Token budgets include the prompt, reply and images. The text and vision commands use two CPU threads and repack the weights. MTP uses four threads with repacking off, so compare its totals with the MTP baseline. All three use CPU only. The repacked buffers depend on CPU features and the llama.cpp build. Actual peak usage can differ.
 2. **Spare** subtracts that total and the reserve from your memory budget. Less than 0.5 GiB spare is a tight fit. The detected budget uses physical memory rounded down to a quarter GiB, capped by a visible Linux cgroup memory limit when available. It cannot see all VM limits or predict other apps’ usage.
 3. **Search** uses a [fixed snapshot](https://huggingface.co/datasets/paulccg/which-gguf) of 2,185 builds from 157 repositories. Name searches return fitting options. An exact indexed repository also shows a result when it exceeds your budget. The default picks one file per model, preferring familiar four-bit formats. The order follows the index snapshot. It does not rank model quality.
 4. **Scripts** can use `--json` for an array or `--command` for a POSIX shell command. Exit code 0 means at least one plan fits, 1 means no matching fit, and 2 means invalid input or an index error. The top-level `status` describes RAM. With `--disk`, check `disk.status` and `disk.missing_bytes` too. A null `command` means the plan failed a check.
 
 ## Data and privacy
 
-The [planner](https://github.com/paul-cch/which-gguf/blob/v1.6.0/which_gguf.py) verifies the SHA-256 digest of each index. Queries and machine details stay on your machine. The optional links put the selected plan in the URL fragment. Anyone receiving that link can see the model and memory settings.
+The [planner](https://github.com/paul-cch/which-gguf/blob/v1.8.0/which_gguf.py) verifies the SHA-256 digest of each index. Queries and machine details stay on your machine. The optional links put the selected plan in the URL fragment. Anyone receiving that link can see the model and memory settings.
 
 `--offline` disables index downloads. Cache the text, vision, MTP, context length, expert cache or comparison index you need by running the relevant command online once. The parent `hf` CLI can make its own extension update checks. For an isolated installation, use Python 3.10+ and `python3 -m pip install .` inside a virtual environment. Run `hf-gguf --offline`, `hf-gguf context --offline`, `hf-gguf moe --offline` or `hf-gguf diff --offline` directly to avoid the parent CLI. Run the tests with `python3 -m unittest discover -s tests`.
 
