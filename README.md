@@ -1,12 +1,12 @@
 # hf gguf
 
-**Check RAM, Mac unified memory and disk space before downloading a GGUF.** This extension for the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli-extensions) can also [find duplicate files](#do-i-have-the-same-gguf-twice), [compare tensor formats](#what-changed-between-these-two-ggufs) and print a command to run the model in llama.cpp.
+**Check RAM, Mac unified memory and disk space before downloading a GGUF.** This extension for the [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/guides/cli-extensions) can also [reuse a file across quantizations](#can-i-reuse-a-file-when-i-switch-quantizations), [find duplicate files](#do-i-have-the-same-gguf-twice), [compare tensor formats](#what-changed-between-these-two-ggufs) and print a command to run the model in llama.cpp.
 
 [Try it in your browser](https://huggingface.co/spaces/paulccg/which-gguf) · [See the measurements](https://huggingface.co/datasets/paulccg/which-gguf) · [Which GGUF? source](https://github.com/paul-cch/which-gguf)
 
 ## Install
 
-With a recent `hf` on your PATH, review the [planner](hf_gguf.py), [comparison code](hf_gguf_diff.py) and [local file scan](hf_gguf_scan.py), then install the extension from GitHub.
+With a recent `hf` on your PATH, review the [planner](hf_gguf.py), [comparison code](hf_gguf_diff.py), [table checker](hf_gguf_tables) and [local file scan](hf_gguf_scan.py), then install the extension from GitHub.
 
 ```sh
 hf extensions install paul-cch/hf-gguf
@@ -14,6 +14,32 @@ hf gguf --disk
 ```
 
 The first memory query downloads a small index from Hugging Face. **No model weights are downloaded.** The extension reads the amount of installed RAM locally and reserves up to 3 GiB in CPU mode or 4 GiB in Mac mode. Choose a different machine with `--memory` or leave more room for other apps with `--reserve`.
+
+## Can I reuse a file when I switch quantizations?
+
+**You can skip 135.17 GB** when switching Unsloth’s DeepSeek V4.1 Flash 1214 from UD-IQ2_XXS to UD-Q2_K_XL. Part 6 of the first build contains the same lookup table as part 7 of the second. You still need the other six files, **199.62 GB** in total. Preview that switch without downloading anything.
+
+```sh
+hf gguf switch --from unsloth/DeepSeek-V4.1-Flash-1214-GGUF:UD-IQ2_XXS \
+  --to deepseek/unsloth/UD-Q2_K_XL
+```
+
+`switch` uses a bundled index of Qwen4 and DeepSeek 1214 files. It works offline on the first run. Use `hf extensions update gguf` if you installed an earlier version.
+
+```sh
+hf gguf switch --list
+hf gguf switch --cached
+hf gguf switch --cached --to deepseek/ISTA-DASLab/GSQ-RCO-IQ2_XXS --keep-free 20
+hf gguf switch --file ./table.gguf --prove
+```
+
+1. **Find a candidate.** `--cached` checks known blob names, sizes and GGUF headers in your Hub model cache, including links to the shared Xet store. A hit is provisional. For a separate download, point `--file` at the part containing the table. The checker reads the whole file once to verify its SHA-256. Add `--prove` to reproduce the other published hashes using the same tensor data. This can take several minutes.
+2. **Choose a destination.** Use an ID from `--list` or `OWNER/REPO:QUANT`. With `--to` the default output includes a preview command ending in `--dry-run`. `--keep-free 20` withholds the command if fetching every remaining part would leave less than 20 GiB on the **current folder’s drive**. Leave extra room for temporary files.
+3. **Review the download.** Add `--fetch-command` to print the Linux or macOS shell steps. The extension never runs them. Use a fresh folder and check the table path first. The steps verify the full local SHA-256 before `hf download` and run `llama-fit-params` with `--ple`. Keep the table in place and use the same `-m` and `--ple` paths with `llama-cli`.
+
+A matching format or file size alone can be misleading. The [comparison](https://paul-cch.github.io/which-gguf/reuse/) covers 1,054 switches checked with header-only CPU plans in llama.cpp b13638. The checks establish table compatibility and estimated allocations. They don’t measure generation speed or quality. [Read the method](https://github.com/paul-cch/which-gguf/tree/f863af3f3b501ebfee2ea9eb47bee77a3ebd5325/tools/table_reuse) or [verify the bundled index](tools/sync_tables.py).
+
+For scripts, `--json` includes byte counts, checksums and any local paths. Keep that output private. `switch` exits with 1 if it finds no match or the disk check fails, and 2 for invalid input or a failed verification.
 
 ## What fits on a Mac?
 

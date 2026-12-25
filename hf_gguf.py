@@ -45,6 +45,7 @@ def arguments(argv):
         "Use hf gguf moe --help to split a model across a discrete GPU and system RAM. "
         "Use hf gguf context --help to find the longest context for a file. "
         "Use hf gguf diff --help to compare tensor formats and shared files. "
+        "Use hf gguf switch --help to reuse a Qwen4 or DeepSeek lookup table. "
         "Use hf gguf scan --help to check local copies across model folders.",
     )
     parser.add_argument(
@@ -142,7 +143,7 @@ def arguments(argv):
         help="print only the first fitting POSIX shell command, without running it",
     )
     plans.mtp_options(parser)
-    parser.add_argument("--version", action="version", version="hf gguf 1.7.0")
+    parser.add_argument("--version", action="version", version="hf gguf 1.8.0")
     args = parser.parse_args(argv)
     if args.keep_free is not None:
         if not math.isfinite(args.keep_free * GIB) or args.keep_free < 0:
@@ -548,6 +549,10 @@ def main(argv=None):
             from which_gguf_context import main as context
 
             return context(argv[1:], prog="hf gguf context", detect=ram)
+        if argv and argv[0] == "switch":
+            from hf_gguf_tables import run
+
+            return run(argv[1:], hub=HF_HUB_CACHE)
         if argv and argv[0] == "scan":
             from hf_gguf_scan import run
 

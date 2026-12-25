@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hf-gguf"
-version = "1.7.0"
+version = "1.8.0"
 description = "Find duplicate GGUF files across local model folders and compare tensors, disk space and RAM before downloading a local LLM."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -26,3 +26,7 @@ Engine = "https://github.com/paul-cch/which-gguf"
 
 [tool.setuptools]
 py-modules = ["hf_gguf", "hf_gguf_diff", "hf_gguf_scan"]
+packages = ["hf_gguf_tables"]
+
+[tool.setuptools.package-data]
+hf_gguf_tables = ["catalog.js", "gguf-table-proof.json"]

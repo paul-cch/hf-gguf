@@ -1,0 +1,2 @@
+include tools/sync_tables.py
+include tests/test_*.py
