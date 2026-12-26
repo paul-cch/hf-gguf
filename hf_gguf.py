@@ -44,6 +44,7 @@ def arguments(argv):
         epilog="Try hf gguf Qwen3.5-4B -m 16 or hf gguf unsloth/Qwen3.5-4B-GGUF:Q4_K_M -c 128K. "
         "Use hf gguf moe --help to split a model across a discrete GPU and system RAM. "
         "Use hf gguf context --help to find the longest context for a file. "
+        "Use hf gguf fit --help to check a GGUF link on your GPU with llama-fit-params. "
         "Use hf gguf diff --help to compare tensor formats and shared files. "
         "Use hf gguf switch --help to reuse a Qwen4 or DeepSeek lookup table. "
         "Use hf gguf scan --help to check local copies across model folders.",
@@ -143,7 +144,7 @@ def arguments(argv):
         help="print only the first fitting POSIX shell command, without running it",
     )
     plans.mtp_options(parser)
-    parser.add_argument("--version", action="version", version="hf gguf 1.8.0")
+    parser.add_argument("--version", action="version", version="hf gguf 1.9.0")
     args = parser.parse_args(argv)
     if args.keep_free is not None:
         if not math.isfinite(args.keep_free * GIB) or args.keep_free < 0:
@@ -541,6 +542,10 @@ def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
     try:
+        if argv and argv[0] == "fit":
+            from which_gguf_device import main as fit
+
+            return fit(argv[1:], prog="hf gguf fit")
         if argv and argv[0] == "moe":
             from which_gguf_moe import main as moe
 

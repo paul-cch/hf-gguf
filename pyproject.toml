@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hf-gguf"
-version = "1.8.0"
+version = "1.9.0"
 description = "Find duplicate GGUF files across local model folders and compare tensors, disk space and RAM before downloading a local LLM."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
-  "which-gguf @ https://github.com/paul-cch/which-gguf/releases/download/v1.8.0/which_gguf-1.8.0-py3-none-any.whl#sha256=b19cd9c524af8df7c28fb2feb97e39eaba4a58dcd9cc91dd21602177fd6f2dd5",
+  "which-gguf @ https://github.com/paul-cch/which-gguf/releases/download/v1.9.0/which_gguf-1.9.0-py3-none-any.whl#sha256=d31d908bbfabf37af701ebda57fa0adae1adb1b2966e472cf99e7385eac2de07",
   "psutil>=5.9,<8",
   "huggingface-hub>=1,<3",
 ]
