@@ -32,4 +32,7 @@ class Fit(unittest.TestCase):
             hf_gguf.main(["fit", "--help"])
         self.assertIn("hf gguf fit", text.getvalue())
         self.assertIn("--save", text.getvalue())
+        self.assertIn("--no-repack", text.getvalue())
+        self.assertIn("q8_0/q5_1", text.getvalue())
+        self.assertIn("0..45", text.getvalue())
         self.assertEqual(result.exception.code, 0)

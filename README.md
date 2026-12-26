@@ -31,7 +31,17 @@ hf gguf fit --file ./model.gguf --offline -c 8k --gpu-layers 0,8,all
 
 `--hub` reads up to 32 MiB from part one and 1 MiB from each other part. A prefix can include weight bytes. It uses public metadata without credentials, creates temporary sparse files and runs your local planner. Only use sources you trust. A CPU build can only plan for CPU. This measures planned allocations. Actual peak usage and speed depend on your setup.
 
-[Try the file in your browser](https://paulccg-which-gguf.static.hf.space/inspect.html#url=https://huggingface.co/magnitudedev/Muse-Glimmer-1.5-30B-GGUF/blob/a0b873f58bfa56735dbf948ca50f84178e1c7754/IQ3_XXS/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf&ctx=32768&kv=q8_0%3Aq4_0) · [Read the method and full-file checks](https://github.com/paul-cch/which-gguf/tree/v1.9.0/tools/fit)
+[Try the file in your browser](https://paulccg-which-gguf.static.hf.space/inspect.html#url=https://huggingface.co/magnitudedev/Muse-Glimmer-1.5-30B-GGUF/blob/a0b873f58bfa56735dbf948ca50f84178e1c7754/IQ3_XXS/Muse-Glimmer-1.5-30B-IQ3_XXS.gguf&ctx=32768&kv=q8_0%3Aq4_0) · [Read the method and full-file checks](https://github.com/paul-cch/which-gguf/tree/v1.10.0/tools/fit)
+
+### How many GPU layers will fit?
+
+Use `--gpu-layers 0..45` to check each setting from 0 to 45. The [Nanbeige 4.3 3B example](https://paul-cch.github.io/which-gguf/nanbeige/) uses a Q5_1 cache and turns CPU repacking off. Start in a folder without a `fit.json`.
+
+```sh
+hf gguf fit --hub https://huggingface.co/Nanbeige/Nanbeige4.3-3B-GGUF/blob/fe50591c889c2beeb957f0bc39a9bec23783846f/Nanbeige4.3-3B-Q4_K_M.gguf -c 16384 --kv q5_1 --gpu-layers 0..45 --no-repack --save fit.json
+```
+
+[Open your report](https://paul-cch.github.io/which-gguf/nanbeige/#local) to see which layer requests stay within your RAM and VRAM budgets. For other models, use the [general viewer](https://paul-cch.github.io/which-gguf/device/). A range can cover up to 129 counts. Use `--kv q8_0/q5_1` for Q8_0 keys and Q5_1 values if your model and backend support that combination.
 
 ## Can I reuse a file when I switch quantizations?
 
@@ -249,7 +259,7 @@ hf extensions remove gguf
 
 ## Data and privacy
 
-The [planner](https://github.com/paul-cch/which-gguf/blob/v1.9.0/which_gguf.py) verifies the SHA-256 digest of each index. Index searches and machine details stay on your machine. A live `fit --hub` request sends the public repository and filenames to Hugging Face. It saves those names in the JSON report. The optional links put the selected plan in the URL fragment. Anyone receiving that link can see the model and memory settings.
+The [planner](https://github.com/paul-cch/which-gguf/blob/v1.10.0/which_gguf.py) verifies the SHA-256 digest of each index. Index searches and machine details stay on your machine. A live `fit --hub` request sends the public repository and filenames to Hugging Face. It saves those names in the JSON report. The optional links put the selected plan in the URL fragment. Anyone receiving that link can see the model and memory settings.
 
 `--offline` disables index downloads. Cache the text, vision, MTP, context length, expert cache or comparison index you need by running the relevant command online once. The parent `hf` CLI can make its own extension update checks. For an isolated installation, use Python 3.10+ and `python3 -m pip install .` inside a virtual environment. Run `hf-gguf --offline`, `hf-gguf fit --file ./model.gguf --offline`, `hf-gguf context --offline`, `hf-gguf moe --offline` or `hf-gguf diff --offline` directly to avoid the parent CLI. Run the tests with `python3 -m unittest discover -s tests`.
 
