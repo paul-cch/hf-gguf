@@ -35,4 +35,12 @@ class Fit(unittest.TestCase):
         self.assertIn("--no-repack", text.getvalue())
         self.assertIn("q8_0/q5_1", text.getvalue())
         self.assertIn("0..45", text.getvalue())
+        for option in ("--pick", "--ram", "--vram", "--unified"):
+            self.assertIn(option, text.getvalue())
         self.assertEqual(result.exception.code, 0)
+
+    def test_no_fit_status_and_explicit_budgets_are_forwarded(self):
+        args = ["fit", "owner/repo", "--ram", "12", "--vram", "6", "--json"]
+        with patch("which_gguf_device.main", return_value=3) as run:
+            self.assertEqual(hf_gguf.main(args), 3)
+        run.assert_called_once_with(args[1:], prog="hf gguf fit")
